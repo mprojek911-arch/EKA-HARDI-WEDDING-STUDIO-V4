@@ -1,4 +1,4 @@
-name: Build EKA-HARDI WEDDING STUDIO V5.4.0 - CUSTOMER ORDER
+name: Build EKA-HARDI WEDDING STUDIO V5.4.1 - CUSTOMER ORDER
 on:
   workflow_dispatch:
   push:
@@ -45,24 +45,39 @@ jobs:
           gradle-version: '8.9'
       - name: Verify project identity and source
         run: |
-          test -f settings.gradle.kts
-          test -f app/build.gradle.kts
-          test -f app/src/main/AndroidManifest.xml
-          test -f app/src/main/java/com/ekahardi/weddingstudio/MainActivity.kt
-          test -f app/src/main/assets/eka_hardi_loading.gif
-          grep -q 'com.ekahardi.weddingstudio' app/build.gradle.kts
+          set -euo pipefail
+          required=(
+            settings.gradle.kts
+            app/build.gradle.kts
+            app/src/main/AndroidManifest.xml
+            app/src/main/java/com/ekahardi/weddingstudio/MainActivity.kt
+            app/src/main/assets/eka_hardi_loading.gif
+            app/src/main/java/com/ekahardi/weddingstudio/CustomerOrderRepository.kt
+          )
+          for file in "${required[@]}"; do
+            if [ ! -f "$file" ]; then
+              echo "::error::Required V5.4 source file missing: $file"
+              exit 1
+            fi
+          done
+          if ! grep -q 'com.ekahardi.weddingstudio' app/build.gradle.kts; then
+            echo "::error::Application identity mismatch in app/build.gradle.kts"
+            exit 1
+          fi
+          grep -q 'versionName = "5.4.1"' app/build.gradle.kts
+          echo "V5.4.1 source identity and required files verified."
       - name: Run unit tests and build APKs
         run: gradle --no-daemon clean testDebugUnitTest assembleDebug assembleRelease
       - name: Prepare APK artifacts
         run: |
           mkdir -p release
-          cp app/build/outputs/apk/debug/app-debug.apk release/EKA-HARDI-WEDDING-STUDIO-V5.4.0-debug.apk
-          cp app/build/outputs/apk/release/app-release-unsigned.apk release/EKA-HARDI-WEDDING-STUDIO-V5.4.0-release-unsigned.apk
+          cp app/build/outputs/apk/debug/app-debug.apk release/EKA-HARDI-WEDDING-STUDIO-V5.4.1-debug.apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk release/EKA-HARDI-WEDDING-STUDIO-V5.4.1-release-unsigned.apk
           sha256sum release/*.apk > release/SHA256SUMS.txt
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: EKA-HARDI-WEDDING-STUDIO-V5.4.0-APKs
+          name: EKA-HARDI-WEDDING-STUDIO-V5.4.1-APKs
           path: release/*
           if-no-files-found: error
           retention-days: 14
