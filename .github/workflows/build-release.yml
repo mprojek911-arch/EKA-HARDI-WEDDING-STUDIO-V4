@@ -1,12 +1,9 @@
-
 name: EKA-HARDI WEDDING STUDIO V4 - Build APK
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
 
 permissions:
   contents: read
@@ -21,7 +18,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -31,19 +28,50 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Locate Android project
+      - name: Find or extract Android source
         id: project
         shell: bash
         run: |
-          PROJECT_DIR="$(dirname "$(find . -name settings.gradle.kts -not -path '*/.gradle/*' -print -quit)")"
-          if [ -z "$PROJECT_DIR" ] || [ "$PROJECT_DIR" = "." ]; then
-            PROJECT_DIR="."
+          set -euo pipefail
+
+          find_settings() {
+            find . -type f \( -name settings.gradle.kts -o -name settings.gradle \) \
+              -not -path '*/.gradle/*' -not -path '*/build/*' -print -quit
+          }
+
+          SETTINGS_FILE="$(find_settings || true)"
+
+          # If the repository contains the source as a ZIP, extract it.
+          if [ -z "$SETTINGS_FILE" ]; then
+            ZIP_FILE="$(find . -maxdepth 4 -type f -iname '*.zip' -print -quit)"
+            if [ -n "$ZIP_FILE" ]; then
+              mkdir -p .github-source-extracted
+              unzip -oq "$ZIP_FILE" -d .github-source-extracted
+              SETTINGS_FILE="$(cd .github-source-extracted && find . -type f \( -name settings.gradle.kts -o -name settings.gradle \) -not -path '*/.gradle/*' -not -path '*/build/*' -print -quit)"
+              if [ -n "$SETTINGS_FILE" ]; then
+                SETTINGS_FILE=".github-source-extracted/$SETTINGS_FILE"
+              fi
+            fi
           fi
-          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
-            echo "Tidak ditemukan app/build.gradle.kts pada $PROJECT_DIR"
+
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: settings.gradle(.kts) tidak ditemukan."
+            echo "Pastikan source Android sudah diekstrak dan diunggah ke repository."
+            echo "Isi repository:"
+            find . -maxdepth 4 -type f | sort | head -200
             exit 1
           fi
+
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ] && [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
+            echo "ERROR: app/build.gradle(.kts) tidak ditemukan pada $PROJECT_DIR"
+            find "$PROJECT_DIR" -maxdepth 4 -type f | sort | head -200
+            exit 1
+          fi
+
+          PROJECT_DIR="$(realpath "$PROJECT_DIR")"
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Android project found: $PROJECT_DIR"
 
       - name: Build Debug APK
         working-directory: ${{ steps.project.outputs.dir }}
