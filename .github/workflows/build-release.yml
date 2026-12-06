@@ -1,83 +1,132 @@
-name: Build EKA-HARDI WEDDING STUDIO V5.4.1 - CUSTOMER ORDER
+name: Build EKA-PUSPITAWATI APK
+
 on:
   workflow_dispatch:
   push:
-    branches: [ "main", "master" ]
+    branches: [ main, master ]
+
 permissions:
   contents: read
+
+concurrency:
+  group: eka-puspitawati-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    name: Test and build Release APK
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+
     steps:
       - name: Checkout source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
+
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-      # GitHub-hosted Ubuntu runners already include Android SDK command-line tools.
-      # Do not call android-actions/setup-android here: its legacy "tools" package
-      # request is no longer available from Google's SDK package repository.
-      - name: Configure preinstalled Android SDK
+
+      - name: Install Android command-line tools
         shell: bash
         run: |
           set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          if [ ! -d "$SDK_ROOT/cmdline-tools" ]; then
-            echo "Android SDK command-line tools not found at $SDK_ROOT"
-            exit 1
-          fi
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager executable not found under $SDK_ROOT/cmdline-tools"
-            exit 1
-          fi
+          SDK_ROOT="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK_ROOT/cmdline-tools" "$RUNNER_TEMP/android-tools-unpack"
+          curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" \\
+            -o "$RUNNER_TEMP/android-commandline-tools.zip"
+          unzip -q "$RUNNER_TEMP/android-commandline-tools.zip" -d "$RUNNER_TEMP/android-tools-unpack"
+          mkdir -p "$SDK_ROOT/cmdline-tools/latest"
+          cp -R "$RUNNER_TEMP/android-tools-unpack/cmdline-tools/." "$SDK_ROOT/cmdline-tools/latest/"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Accept licenses and install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" \\
+            "platform-tools" \\
+            "platforms;android-35" \\
+            "build-tools;35.0.0"
+
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Verify project identity and source
+
+      - name: Locate Android project root
+        id: project
+        shell: bash
         run: |
           set -euo pipefail
-          required=(
-            settings.gradle.kts
-            app/build.gradle.kts
-            app/src/main/AndroidManifest.xml
-            app/src/main/java/com/ekahardi/weddingstudio/MainActivity.kt
-            app/src/main/assets/eka_hardi_loading.gif
-            app/src/main/java/com/ekahardi/weddingstudio/CustomerOrderRepository.kt
-          )
-          for file in "${required[@]}"; do
-            if [ ! -f "$file" ]; then
-              echo "::error::Required V5.4 source file missing: $file"
-              exit 1
-            fi
-          done
-          if ! grep -q 'com.ekahardi.weddingstudio' app/build.gradle.kts; then
-            echo "::error::Application identity mismatch in app/build.gradle.kts"
+          echo "Repository contents:"
+          ls -la
+
+          SETTINGS_FILE="$(find . -type f \\( -name settings.gradle.kts -o -name settings.gradle \\) \\
+            -not -path '*/.gradle/*' -not -path '*/build/*' -print -quit)"
+
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "::error::settings.gradle(.kts) tidak ditemukan dalam repository."
+            find . -maxdepth 5 -type d -print | head -200
             exit 1
           fi
-          grep -q 'versionName = "5.4.1"' app/build.gradle.kts
-          echo "V5.4.1 source identity and required files verified."
-      - name: Run unit tests and build APKs
-        run: gradle --no-daemon clean testDebugUnitTest assembleDebug assembleRelease
-      - name: Prepare APK artifacts
+
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ] && [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
+            echo "::error::File app/build.gradle(.kts) tidak ditemukan pada $PROJECT_DIR"
+            find "$PROJECT_DIR" -maxdepth 4 -type f | head -200
+            exit 1
+          fi
+
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Project root ditemukan: $PROJECT_DIR"
+
+      - name: Validate project structure
+        working-directory: ${{ steps.project.outputs.project_dir }}
+        shell: bash
         run: |
+          set -euo pipefail
+          test -f settings.gradle.kts -o -f settings.gradle
+          test -f build.gradle.kts -o -f build.gradle
+          test -f app/build.gradle.kts -o -f app/build.gradle
+          test -f app/src/main/AndroidManifest.xml
+          echo "Struktur proyek EKA-PUSPITAWATI Revisi 78 valid."
+
+      - name: Run unit tests and build Release APK
+        working-directory: ${{ steps.project.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace clean testDebugUnitTest assembleRelease
+
+      - name: Verify Release APK and calculate SHA-256
+        working-directory: ${{ steps.project.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -s "$APK" ]; then
+            echo "::error::APK Release tidak ditemukan: $APK"
+            find app/build/outputs -maxdepth 5 -type f -print 2>/dev/null || true
+            exit 1
+          fi
           mkdir -p release
-          cp app/build/outputs/apk/debug/app-debug.apk release/EKA-HARDI-WEDDING-STUDIO-V5.4.1-debug.apk
-          cp app/build/outputs/apk/release/app-release-unsigned.apk release/EKA-HARDI-WEDDING-STUDIO-V5.4.1-release-unsigned.apk
-          sha256sum release/*.apk > release/SHA256SUMS.txt
-      - name: Upload APK artifacts
+          cp "$APK" "release/EKA-PUSPITAWATI-REVISI-78-unsigned.apk"
+          sha256sum "release/EKA-PUSPITAWATI-REVISI-78-unsigned.apk" | tee release/SHA256SUMS.txt
+          ls -lh release/
+
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: EKA-HARDI-WEDDING-STUDIO-V5.4.1-APKs
-          path: release/*
+          name: EKA-PUSPITAWATI-REVISI-78-APK-RELEASE-UNSIGNED
+          path: |
+            ${{ steps.project.outputs.project_dir }}/release/EKA-PUSPITAWATI-REVISI-78-unsigned.apk
+            ${{ steps.project.outputs.project_dir }}/release/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
