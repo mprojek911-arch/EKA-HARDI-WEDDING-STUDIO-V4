@@ -1,91 +1,50 @@
-name: EKA-HARDI WEDDING STUDIO V4 - Build APK
-
+name: Build EKA-HARDI WEDDING STUDIO V5.3
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
-
+    branches: [ "main", "master" ]
 permissions:
   contents: read
-
 jobs:
   build:
-    name: Build Android APK
     runs-on: ubuntu-latest
-
+    timeout-minutes: 45
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
-
       - name: Set up JDK 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Set up Gradle
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-
-      - name: Find or extract Android source
-        id: project
-        shell: bash
+      - name: Verify project identity and source
         run: |
-          set -euo pipefail
-
-          find_settings() {
-            find . -type f \( -name settings.gradle.kts -o -name settings.gradle \) \
-              -not -path '*/.gradle/*' -not -path '*/build/*' -print -quit
-          }
-
-          SETTINGS_FILE="$(find_settings || true)"
-
-          # If the repository contains the source as a ZIP, extract it.
-          if [ -z "$SETTINGS_FILE" ]; then
-            ZIP_FILE="$(find . -maxdepth 4 -type f -iname '*.zip' -print -quit)"
-            if [ -n "$ZIP_FILE" ]; then
-              mkdir -p .github-source-extracted
-              unzip -oq "$ZIP_FILE" -d .github-source-extracted
-              SETTINGS_FILE="$(cd .github-source-extracted && find . -type f \( -name settings.gradle.kts -o -name settings.gradle \) -not -path '*/.gradle/*' -not -path '*/build/*' -print -quit)"
-              if [ -n "$SETTINGS_FILE" ]; then
-                SETTINGS_FILE=".github-source-extracted/$SETTINGS_FILE"
-              fi
-            fi
-          fi
-
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: settings.gradle(.kts) tidak ditemukan."
-            echo "Pastikan source Android sudah diekstrak dan diunggah ke repository."
-            echo "Isi repository:"
-            find . -maxdepth 4 -type f | sort | head -200
-            exit 1
-          fi
-
-          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
-          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ] && [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
-            echo "ERROR: app/build.gradle(.kts) tidak ditemukan pada $PROJECT_DIR"
-            find "$PROJECT_DIR" -maxdepth 4 -type f | sort | head -200
-            exit 1
-          fi
-
-          PROJECT_DIR="$(realpath "$PROJECT_DIR")"
-          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Android project found: $PROJECT_DIR"
-
-      - name: Build Debug APK
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: gradle --no-daemon assembleDebug
-
-      - name: Build Release APK
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: gradle --no-daemon assembleRelease
-
+          test -f settings.gradle.kts
+          test -f app/build.gradle.kts
+          test -f app/src/main/AndroidManifest.xml
+          test -f app/src/main/java/com/ekahardi/weddingstudio/MainActivity.kt
+          test -f app/src/main/assets/eka_hardi_loading.gif
+          grep -q 'com.ekahardi.weddingstudio' app/build.gradle.kts
+      - name: Run unit tests and build APKs
+        run: gradle --no-daemon clean testDebugUnitTest assembleDebug assembleRelease
+      - name: Prepare APK artifacts
+        run: |
+          mkdir -p release
+          cp app/build/outputs/apk/debug/app-debug.apk release/EKA-HARDI-WEDDING-STUDIO-V5.3-debug.apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk release/EKA-HARDI-WEDDING-STUDIO-V5.3-release-unsigned.apk
+          sha256sum release/*.apk > release/SHA256SUMS.txt
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: EKA-HARDI-WEDDING-STUDIO-V4-APKs
+          name: EKA-HARDI-WEDDING-STUDIO-V5.3-APKs
+          path: release/*
           if-no-files-found: error
-          path: |
-            ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/*.apk
-            ${{ steps.project.outputs.dir }}/app/build/outputs/apk/release/*.apk
+          retention-days: 14
