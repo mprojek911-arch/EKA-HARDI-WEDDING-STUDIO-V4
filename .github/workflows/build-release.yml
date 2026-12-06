@@ -1,10 +1,13 @@
-name: Build EKA-HARDI WEDDING STUDIO V5.3.1 - ROOT LAYOUT FIX
+name: Build EKA-HARDI WEDDING STUDIO V5.3.2 - CI STABILIZATION
+
 on:
   workflow_dispatch:
   push:
-    branches: [ "main", "master" ]
+    branches: ["main", "master"]
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -12,15 +15,14 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v5
+
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-      # GitHub-hosted Ubuntu runners already include Android SDK command-line tools.
-      # Do not call android-actions/setup-android here: its legacy "tools" package
-      # request is no longer available from Google's SDK package repository.
-      - name: Configure preinstalled Android SDK
+
+      - name: Configure Android SDK
         shell: bash
         run: |
           set -euo pipefail
@@ -31,7 +33,7 @@ jobs:
           fi
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager executable not found under $SDK_ROOT/cmdline-tools"
+            echo "sdkmanager not found under $SDK_ROOT/cmdline-tools"
             exit 1
           fi
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
@@ -39,26 +41,45 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Verify project identity and source
+
+      - name: Verify repository root and Android project
+        shell: bash
         run: |
-          test -f settings.gradle.kts
-          test -f app/build.gradle.kts
-          test -f app/src/main/AndroidManifest.xml
-          test -f app/src/main/java/com/ekahardi/weddingstudio/MainActivity.kt
-          test -f app/src/main/assets/eka_hardi_loading.gif
-          grep -q 'com.ekahardi.weddingstudio' app/build.gradle.kts
+          set -euo pipefail
+          test -f settings.gradle.kts || { echo "Missing settings.gradle.kts at repository root"; exit 1; }
+          test -f build.gradle.kts || { echo "Missing root build.gradle.kts"; exit 1; }
+          test -f gradle.properties || { echo "Missing gradle.properties"; exit 1; }
+          test -f app/build.gradle.kts || { echo "Missing app/build.gradle.kts"; exit 1; }
+          test -f app/src/main/AndroidManifest.xml || { echo "Missing AndroidManifest.xml"; exit 1; }
+          MAIN_ACTIVITY="$(find app/src/main -type f -name MainActivity.kt -print -quit)"
+          test -n "$MAIN_ACTIVITY" || { echo "MainActivity.kt not found under app/src/main"; exit 1; }
+          grep -Eq '^package[[:space:]]+com\.ekahardi\.weddingstudio([[:space:]]|$)' "$MAIN_ACTIVITY" || { echo "MainActivity package mismatch: $MAIN_ACTIVITY"; exit 1; }
+          grep -Fq 'com.ekahardi.weddingstudio' app/build.gradle.kts || { echo "Application identity mismatch"; exit 1; }
+          test -f app/src/main/assets/eka_hardi_loading.gif || { echo "Required loading GIF missing"; exit 1; }
+          echo "Verified MainActivity: $MAIN_ACTIVITY"
+          echo "Repository root and application identity verified."
+
       - name: Run unit tests and build APKs
         run: gradle --no-daemon clean testDebugUnitTest assembleDebug assembleRelease
-      - name: Prepare APK artifacts
+
+      - name: Verify and prepare APK artifacts
+        shell: bash
         run: |
+          set -euo pipefail
+          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          RELEASE_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          test -s "$DEBUG_APK" || { echo "Debug APK was not produced"; exit 1; }
+          test -s "$RELEASE_APK" || { echo "Unsigned release APK was not produced"; exit 1; }
           mkdir -p release
-          cp app/build/outputs/apk/debug/app-debug.apk release/EKA-HARDI-WEDDING-STUDIO-V5.3.1-debug.apk
-          cp app/build/outputs/apk/release/app-release-unsigned.apk release/EKA-HARDI-WEDDING-STUDIO-V5.3.1-release-unsigned.apk
+          cp "$DEBUG_APK" release/EKA-HARDI-WEDDING-STUDIO-V5.3.1-debug.apk
+          cp "$RELEASE_APK" release/EKA-HARDI-WEDDING-STUDIO-V5.3.1-release-unsigned.apk
           sha256sum release/*.apk > release/SHA256SUMS.txt
+
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
